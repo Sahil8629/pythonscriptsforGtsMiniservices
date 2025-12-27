@@ -1,0 +1,104 @@
+import os
+import csv
+import requests
+from urllib.parse import urlparse, unquote
+from requests.exceptions import RequestException
+import re
+
+def sanitize_filename(name):
+    """Remove characters Windows doesn't allow in filenames."""
+    return re.sub(r'[<>:"/\\|?*]', '_', name)
+
+def safe_filename(url):
+    """Extract a safe filename from URL."""
+    parsed = urlparse(url)
+    name = os.path.basename(parsed.path)
+
+    # Decode URL encoding
+    name = unquote(name)
+
+    if not name:
+        name = "file.pdf"
+
+    if not name.lower().endswith(".pdf"):
+        name += ".pdf"
+
+    return sanitize_filename(name)
+
+def download_pdf(url, save_path):
+    """Download a PDF with error handling."""
+    try:
+        response = requests.get(url, timeout=20)
+        if response.status_code == 200 and "pdf" in response.headers.get("Content-Type", "").lower():
+            with open(save_path, "wb") as f:
+                f.write(response.content)
+            print(f"Downloaded: {save_path}")
+            return True
+        else:
+            print(f"Skipping (Not a PDF or bad response): {url}")
+            return False
+    except RequestException as e:
+        print(f"Error downloading {url}: {e}")
+        return False
+
+def main():
+    csv_path = input("Enter the CSV file path: ").strip()
+    output_root = input("Enter the output folder path: ").strip()
+
+    if not os.path.exists(output_root):
+        os.makedirs(output_root)
+
+    failed_links = []
+
+    with open(csv_path, "r", encoding="utf-8") as file:
+        reader = csv.DictReader(file)
+
+        for row in reader:
+            language = row.get("Language")
+            sector = row.get("Sector")
+            link = row.get("Link")
+
+            if not language or not sector or not link:
+                print("Skipping row (missing data):", row)
+                continue
+
+            # Sanitize folder names
+            safe_language = sanitize_filename(language)
+            safe_sector = sanitize_filename(sector)
+
+            # Create Language folder
+            language_folder = os.path.join(output_root, safe_language)
+            os.makedirs(language_folder, exist_ok=True)
+
+            # Create Sector folder inside Language folder
+            sector_folder = os.path.join(language_folder, safe_sector)
+            os.makedirs(sector_folder, exist_ok=True)
+
+            # PDF filename
+            filename = safe_filename(link)
+            save_path = os.path.join(sector_folder, filename)
+
+            # Download PDF
+            success = download_pdf(link, save_path)
+
+            if not success:
+                failed_links.append({
+                    "Language": language,
+                    "Sector": sector,
+                    "Link": link
+                })
+
+    # Save undownloadable links
+    other_links_path = os.path.join(output_root, "other_links.csv")
+    with open(other_links_path, "w", newline="", encoding="utf-8") as f:
+        writer = csv.DictWriter(f, fieldnames=["Language", "Sector", "Link"])
+        writer.writeheader()
+        writer.writerows(failed_links)
+
+    print("\nCompleted downloading all PDFs.")
+    print(f"Undownloadable links saved to: {other_links_path}")
+
+if __name__ == "__main__":
+    main()
+
+    
